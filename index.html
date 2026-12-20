@@ -220,6 +220,16 @@
     }
 
     function loadActiveStore() {
+      const params = new URLSearchParams(window.location.search);
+      const fromUrl = (params.get("toko") || "").trim();
+      if (fromUrl) {
+        if (stores.indexOf(fromUrl) === -1) {
+          stores.push(fromUrl);
+          saveStores();
+        }
+        localStorage.setItem(ACTIVE_STORE_KEY, fromUrl);
+        return fromUrl;
+      }
       const saved = localStorage.getItem(ACTIVE_STORE_KEY);
       if (saved && stores.indexOf(saved) !== -1) return saved;
       return stores[0];
@@ -371,28 +381,62 @@
         statusText.textContent = "Browser ini tidak mendukung akses kamera.";
         return;
       }
+
       try {
-        html5QrCode = html5QrCode || new Html5Qrcode("reader");
+        const config = {};
+        if (typeof Html5QrcodeSupportedFormats !== "undefined") {
+          config.formatsToSupport = [
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.EAN_8,
+            Html5QrcodeSupportedFormats.UPC_A,
+            Html5QrcodeSupportedFormats.UPC_E,
+            Html5QrcodeSupportedFormats.CODE_128,
+            Html5QrcodeSupportedFormats.CODE_39,
+            Html5QrcodeSupportedFormats.QR_CODE
+          ];
+        }
+
+        html5QrCode = html5QrCode || new Html5Qrcode("reader", config);
         statusText.textContent = "Meminta izin kamera...";
         await html5QrCode.start(
           { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 250, height: 150 } },
+          {
+            fps: 15,
+            qrbox: function (viewfinderWidth, viewfinderHeight) {
+              const w = Math.min(340, Math.floor(viewfinderWidth * 0.85));
+              const h = Math.min(180, Math.floor(viewfinderHeight * 0.45));
+              return { width: w, height: h };
+            },
+            experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+          },
           function (decodedText) {
             const now = Date.now();
             if (decodedText === lastScanCode && now - lastScanTime < 1500) return;
             lastScanCode = decodedText;
             lastScanTime = now;
-            upsertItem(decodedText, "", 1);
-            statusText.textContent = "[" + activeStore + "] Terbaca: " + decodedText + " (+1)";
+            try {
+              upsertItem(decodedText, "", 1);
+              statusText.textContent = "[" + activeStore + "] Tersimpan: " + decodedText + " (+1)";
+            } catch (e) {
+              statusText.textContent = "Terbaca " + decodedText + ", tapi gagal simpan: " + (e && e.message ? e.message : e);
+            }
           },
           function () {}
         );
+
         isScanning = true;
         startBtn.disabled = true;
         stopBtn.disabled = false;
-        statusText.textContent = "Kamera aktif untuk " + activeStore + ".";
+        statusText.textContent = "Kamera aktif untuk " + activeStore + ". Arahkan ke barcode.";
       } catch (err) {
-        statusText.textContent = "Gagal membuka kamera: " + (err && err.message ? err.message : err);
+        const msg = err && err.message ? err.message : String(err);
+        if (msg.indexOf("NotAllowed") !== -1 || msg.indexOf("Permission") !== -1) {
+          statusText.textContent = "Izin kamera ditolak. Aktifkan Camera -> Allow di pengaturan browser.";
+        } else if (msg.indexOf("NotFound") !== -1) {
+          statusText.textContent = "Kamera tidak terdeteksi di perangkat ini.";
+        } else {
+          statusText.textContent = "Gagal membuka kamera: " + msg;
+        }
       }
     }
 
@@ -427,17 +471,22 @@
         statusText.textContent = "Tidak ada data untuk di-export pada " + activeStore + ".";
         return;
       }
+
+      const sep = ";";
       const rows = [["toko", "barcode", "nama_barang", "qty"]];
       for (let i = 0; i < items.length; i++) {
         rows.push([activeStore, items[i].barcode, items[i].name, items[i].qty]);
       }
-      const csv = rows.map(function (r) {
-        return r.map(function (v) {
-          return '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
-        }).join(",");
-      }).join("\n");
 
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const csvBody = rows.map(function (r) {
+        return r.map(function (v) {
+          const text = String(v == null ? "" : v).replace(/"/g, '""');
+          return '"' + text + '"';
+        }).join(sep);
+      }).join("\r\n");
+
+      const bom = "\uFEFF";
+      const blob = new Blob([bom + csvBody], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;

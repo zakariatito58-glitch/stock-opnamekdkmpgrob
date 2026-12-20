@@ -10,7 +10,7 @@
     body { margin: 0; background: #f3f4f6; color: #111827; padding-bottom: 48px; }
     header {
       background: #111827; color: #fff; padding: 14px 18px;
-      display: flex; align-items: center; justify-content: space-between;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
       position: sticky; top: 0; z-index: 20;
     }
     header h1 { margin: 0; font-size: 18px; }
@@ -18,6 +18,11 @@
     .card {
       background: #fff; border: 1px solid #e5e7eb; border-radius: 12px;
       padding: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.04);
+    }
+    .store-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .store-bar select {
+      flex: 1; min-width: 200px; padding: 10px 12px;
+      border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px; background: #fff;
     }
     #reader {
       width: 100%; min-height: 240px; background: #000;
@@ -75,6 +80,14 @@
 
   <main class="container">
     <section class="card">
+      <div class="store-bar">
+        <select id="storeSelect" aria-label="Pilih Toko atau Unit"></select>
+        <button id="addStoreBtn" class="btn-secondary" type="button">+ Toko</button>
+      </div>
+      <div id="storeHint" class="status">Data tersimpan terpisah per toko di browser ini.</div>
+    </section>
+
+    <section class="card">
       <div id="reader"></div>
       <div class="btn-row">
         <button id="startBtn" class="btn-primary" type="button">Mulai Scan Kamera</button>
@@ -99,7 +112,7 @@
         <h2>Daftar Hasil Opname</h2>
         <div class="actions">
           <button id="manualBtn" class="btn-secondary" type="button">+ Input Manual</button>
-          <button id="resetBtn" class="btn-danger" type="button">Reset</button>
+          <button id="resetBtn" class="btn-danger" type="button">Reset Toko</button>
         </div>
       </div>
       <input id="searchInput" type="text" placeholder="Cari barcode atau nama barang..." />
@@ -142,13 +155,29 @@
   </div>
 
   <script>
-    const STORAGE_KEY = "stock_opname_items_v1";
-    let items = loadItems();
+    const STORES_KEY = "stock_opname_stores_v1";
+    const ACTIVE_STORE_KEY = "stock_opname_active_store_v1";
+    const DEFAULT_STORES = [
+      "Kopdes Tunggak",
+      "Kopdes Cingkrong",
+      "Kopdes Dimoro",
+      "Kopdes Genengadal",
+      "Kopdes Karangrejo",
+      "Kopdes Nglinduk",
+      "Kopdes Sulursari"
+    ];
+
+    let stores = loadStores();
+    let activeStore = loadActiveStore();
+    let items = loadItems(activeStore);
     let html5QrCode = null;
     let isScanning = false;
     let lastScanCode = "";
     let lastScanTime = 0;
 
+    const storeSelect = document.getElementById("storeSelect");
+    const addStoreBtn = document.getElementById("addStoreBtn");
+    const storeHint = document.getElementById("storeHint");
     const startBtn = document.getElementById("startBtn");
     const stopBtn = document.getElementById("stopBtn");
     const statusText = document.getElementById("statusText");
@@ -167,10 +196,50 @@
     const qtyInput = document.getElementById("qtyInput");
     const cancelModalBtn = document.getElementById("cancelModalBtn");
 
-    function loadItems() {
+    function slugifyStore(name) {
+      return String(name || "default")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "_")
+        .replace(/^_|_$/g, "") || "default";
+    }
+
+    function itemStorageKey(storeName) {
+      return "stock_opname_items_v1:" + slugifyStore(storeName);
+    }
+
+    function loadStores() {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        const parsed = JSON.parse(raw || "[]");
+        const parsed = JSON.parse(localStorage.getItem(STORES_KEY) || "null");
+        if (Array.isArray(parsed) && parsed.length) return parsed;
+      } catch (e) {}
+      return DEFAULT_STORES.slice();
+    }
+
+    function saveStores() {
+      localStorage.setItem(STORES_KEY, JSON.stringify(stores));
+    }
+
+    function loadActiveStore() {
+      const saved = localStorage.getItem(ACTIVE_STORE_KEY);
+      if (saved && stores.indexOf(saved) !== -1) return saved;
+      return stores[0];
+    }
+
+    function renderStoreSelect() {
+      storeSelect.innerHTML = "";
+      for (let i = 0; i < stores.length; i++) {
+        const opt = document.createElement("option");
+        opt.value = stores[i];
+        opt.textContent = stores[i];
+        if (stores[i] === activeStore) opt.selected = true;
+        storeSelect.appendChild(opt);
+      }
+      storeHint.textContent = "Toko aktif: " + activeStore + " (data terpisah dari toko lain).";
+    }
+
+    function loadItems(storeName) {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(itemStorageKey(storeName)) || "[]");
         return Array.isArray(parsed) ? parsed : [];
       } catch (e) {
         return [];
@@ -178,7 +247,7 @@
     }
 
     function saveItems() {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+      localStorage.setItem(itemStorageKey(activeStore), JSON.stringify(items));
     }
 
     function upsertItem(barcode, name, qtyToAdd) {
@@ -202,9 +271,7 @@
       const it = items[index];
       if (!it) return;
       it.qty += delta;
-      if (it.qty <= 0) {
-        items.splice(index, 1);
-      }
+      if (it.qty <= 0) items.splice(index, 1);
       saveItems();
       render();
     }
@@ -220,9 +287,7 @@
 
       skuCountEl.textContent = String(items.length);
       let totalQty = 0;
-      for (let i = 0; i < items.length; i++) {
-        totalQty += Number(items[i].qty) || 0;
-      }
+      for (let i = 0; i < items.length; i++) totalQty += Number(items[i].qty) || 0;
       qtyTotalEl.textContent = String(totalQty);
 
       tableBody.innerHTML = "";
@@ -231,7 +296,7 @@
         const td = document.createElement("td");
         td.colSpan = 4;
         td.className = "empty";
-        td.textContent = "Belum ada data opname.";
+        td.textContent = "Belum ada data opname untuk " + activeStore + ".";
         tr.appendChild(td);
         tableBody.appendChild(tr);
         return;
@@ -240,7 +305,6 @@
       for (let r = 0; r < rowsData.length; r++) {
         const idx = rowsData[r].index;
         const it = rowsData[r].item;
-
         const tr = document.createElement("tr");
 
         const tdCode = document.createElement("td");
@@ -307,7 +371,6 @@
         statusText.textContent = "Browser ini tidak mendukung akses kamera.";
         return;
       }
-
       try {
         html5QrCode = html5QrCode || new Html5Qrcode("reader");
         statusText.textContent = "Meminta izin kamera...";
@@ -320,14 +383,14 @@
             lastScanCode = decodedText;
             lastScanTime = now;
             upsertItem(decodedText, "", 1);
-            statusText.textContent = "Terbaca: " + decodedText + " (+1)";
+            statusText.textContent = "[" + activeStore + "] Terbaca: " + decodedText + " (+1)";
           },
           function () {}
         );
         isScanning = true;
         startBtn.disabled = true;
         stopBtn.disabled = false;
-        statusText.textContent = "Kamera aktif. Arahkan ke barcode.";
+        statusText.textContent = "Kamera aktif untuk " + activeStore + ".";
       } catch (err) {
         statusText.textContent = "Gagal membuka kamera: " + (err && err.message ? err.message : err);
       }
@@ -361,12 +424,12 @@
 
     function exportCsv() {
       if (!items.length) {
-        statusText.textContent = "Tidak ada data untuk di-export.";
+        statusText.textContent = "Tidak ada data untuk di-export pada " + activeStore + ".";
         return;
       }
-      const rows = [["barcode", "nama_barang", "qty"]];
+      const rows = [["toko", "barcode", "nama_barang", "qty"]];
       for (let i = 0; i < items.length; i++) {
-        rows.push([items[i].barcode, items[i].name, items[i].qty]);
+        rows.push([activeStore, items[i].barcode, items[i].name, items[i].qty]);
       }
       const csv = rows.map(function (r) {
         return r.map(function (v) {
@@ -378,10 +441,34 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "stock-opname-" + new Date().toISOString().slice(0, 10) + ".csv";
+      a.download = "stock-opname-" + slugifyStore(activeStore) + "-" + new Date().toISOString().slice(0, 10) + ".csv";
       a.click();
       URL.revokeObjectURL(url);
     }
+
+    storeSelect.addEventListener("change", function () {
+      activeStore = storeSelect.value;
+      localStorage.setItem(ACTIVE_STORE_KEY, activeStore);
+      items = loadItems(activeStore);
+      renderStoreSelect();
+      render();
+    });
+
+    addStoreBtn.addEventListener("click", function () {
+      const name = prompt("Masukkan nama toko / unit baru:");
+      if (!name) return;
+      const clean = name.trim();
+      if (!clean) return;
+      if (stores.indexOf(clean) === -1) {
+        stores.push(clean);
+        saveStores();
+      }
+      activeStore = clean;
+      localStorage.setItem(ACTIVE_STORE_KEY, activeStore);
+      items = loadItems(activeStore);
+      renderStoreSelect();
+      render();
+    });
 
     startBtn.addEventListener("click", startScanner);
     stopBtn.addEventListener("click", stopScanner);
@@ -397,21 +484,22 @@
       const qty = qtyInput.value;
       upsertItem(code, nameInput.value, qty);
       closeManualModal();
-      statusText.textContent = "Tersimpan: " + code + " (" + qty + ")";
+      statusText.textContent = "[" + activeStore + "] Tersimpan: " + code + " (" + qty + ")";
     });
 
     resetBtn.addEventListener("click", function () {
       if (!items.length) return;
-      if (!confirm("Hapus semua data hasil opname?")) return;
+      if (!confirm("Hapus semua data opname untuk " + activeStore + "?")) return;
       items = [];
       saveItems();
       render();
-      statusText.textContent = "Data opname sudah direset.";
+      statusText.textContent = "Data opname " + activeStore + " sudah direset.";
     });
 
     exportBtn.addEventListener("click", exportCsv);
     searchInput.addEventListener("input", render);
 
+    renderStoreSelect();
     render();
   </script>
 </body>

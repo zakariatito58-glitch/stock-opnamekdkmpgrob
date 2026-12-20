@@ -142,38 +142,37 @@
   </div>
 
   <script>
-    const STORAGE_KEY = 'stock_opname_items_v1';
+    const STORAGE_KEY = "stock_opname_items_v1";
     let items = loadItems();
     let html5QrCode = null;
     let isScanning = false;
-    let lastScanCode = '';
+    let lastScanCode = "";
     let lastScanTime = 0;
 
-    const readerEl = document.getElementById('reader');
-    const startBtn = document.getElementById('startBtn');
-    const stopBtn = document.getElementById('stopBtn');
-    const statusText = document.getElementById('statusText');
-    const manualBtn = document.getElementById('manualBtn');
-    const resetBtn = document.getElementById('resetBtn');
-    const exportBtn = document.getElementById('exportBtn');
-    const searchInput = document.getElementById('searchInput');
-    const tableBody = document.getElementById('tableBody');
-    const skuCountEl = document.getElementById('skuCount');
-    const qtyTotalEl = document.getElementById('qtyTotal');
+    const startBtn = document.getElementById("startBtn");
+    const stopBtn = document.getElementById("stopBtn");
+    const statusText = document.getElementById("statusText");
+    const manualBtn = document.getElementById("manualBtn");
+    const resetBtn = document.getElementById("resetBtn");
+    const exportBtn = document.getElementById("exportBtn");
+    const searchInput = document.getElementById("searchInput");
+    const tableBody = document.getElementById("tableBody");
+    const skuCountEl = document.getElementById("skuCount");
+    const qtyTotalEl = document.getElementById("qtyTotal");
 
-    const manualModal = document.getElementById('manualModal');
-    const manualForm = document.getElementById('manualForm');
-    const barcodeInput = document.getElementById('barcodeInput');
-    const nameInput = document.getElementById('nameInput');
-    const qtyInput = document.getElementById('qtyInput');
-    const cancelModalBtn = document.getElementById('cancelModalBtn');
+    const manualModal = document.getElementById("manualModal");
+    const manualForm = document.getElementById("manualForm");
+    const barcodeInput = document.getElementById("barcodeInput");
+    const nameInput = document.getElementById("nameInput");
+    const qtyInput = document.getElementById("qtyInput");
+    const cancelModalBtn = document.getElementById("cancelModalBtn");
 
     function loadItems() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        const parsed = JSON.parse(raw || '[]');
+        const parsed = JSON.parse(raw || "[]");
         return Array.isArray(parsed) ? parsed : [];
-      } catch {
+      } catch (e) {
         return [];
       }
     }
@@ -182,106 +181,155 @@
       localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
     }
 
-    function upsertItem(barcode, name = '', qtyToAdd = 1) {
-      const code = String(barcode || '').trim();
+    function upsertItem(barcode, name, qtyToAdd) {
+      const code = String(barcode || "").trim();
       if (!code) return;
       const qty = Math.max(1, parseInt(qtyToAdd, 10) || 1);
-      const cleanName = String(name || '').trim();
+      const cleanName = String(name || "").trim();
 
-      const idx = items.findIndex((it) => it.barcode === code);
+      const idx = items.findIndex(function (it) { return it.barcode === code; });
       if (idx >= 0) {
         items[idx].qty += qty;
         if (cleanName) items[idx].name = cleanName;
       } else {
-        items.unshift({ barcode: code, name: cleanName || '-', qty });
+        items.unshift({ barcode: code, name: cleanName || "-", qty: qty });
       }
       saveItems();
       render();
     }
 
-    function changeQty(barcode, delta) {
-      const idx = items.findIndex((it) => it.barcode === barcode);
-      if (idx < 0) return;
-      items[idx].qty += delta;
-      if (items[idx].qty <= 0) {
-        items.splice(idx, 1);
+    function changeQty(index, delta) {
+      const it = items[index];
+      if (!it) return;
+      it.qty += delta;
+      if (it.qty <= 0) {
+        items.splice(index, 1);
       }
       saveItems();
       render();
-    }
-
-    function escapeHtml(str) {
-      return String(str).replace(/[&<>"']/g, (m) => ({
-        '&': '&', '<': '<', '>': '>', '"': '"', "'": '''
-      }[m]));
     }
 
     function render() {
       const q = searchInput.value.trim().toLowerCase();
-      const filtered = items.filter((it) =>
-        it.barcode.toLowerCase().includes(q) || it.name.toLowerCase().includes(q)
-      );
+      const rowsData = [];
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        const match = it.barcode.toLowerCase().indexOf(q) !== -1 || it.name.toLowerCase().indexOf(q) !== -1;
+        if (match) rowsData.push({ index: i, item: it });
+      }
 
       skuCountEl.textContent = String(items.length);
-      const totalQty = items.reduce((sum, it) => sum + (Number(it.qty) || 0), 0);
+      let totalQty = 0;
+      for (let i = 0; i < items.length; i++) {
+        totalQty += Number(items[i].qty) || 0;
+      }
       qtyTotalEl.textContent = String(totalQty);
 
-      if (!filtered.length) {
-        tableBody.innerHTML = '<tr><td colspan="4" class="empty">Belum ada data opname.</td></tr>';
+      tableBody.innerHTML = "";
+      if (!rowsData.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 4;
+        td.className = "empty";
+        td.textContent = "Belum ada data opname.";
+        tr.appendChild(td);
+        tableBody.appendChild(tr);
         return;
       }
 
-      tableBody.innerHTML = filtered.map((it) => `
-        <tr>
-          <td><strong>${escapeHtml(it.barcode)}</strong></td>
-          <td>${escapeHtml(it.name || '-')}</td>
-          <td>
-            <div class="qty-box">
-              <button class="qty-btn" type="button" onclick="changeQty('${escapeHtml(it.barcode)}', -1)">-</button>
-              <span>${it.qty}</span>
-              <button class="qty-btn" type="button" onclick="changeQty('${escapeHtml(it.barcode)}', 1)">+</button>
-            </div>
-          </td>
-          <td>
-            <button class="qty-btn" type="button" onclick="changeQty('${escapeHtml(it.barcode)}', -${it.qty})">Hapus</button>
-          </td>
-        </tr>
-      `).join('');
+      for (let r = 0; r < rowsData.length; r++) {
+        const idx = rowsData[r].index;
+        const it = rowsData[r].item;
+
+        const tr = document.createElement("tr");
+
+        const tdCode = document.createElement("td");
+        const strong = document.createElement("strong");
+        strong.textContent = it.barcode;
+        tdCode.appendChild(strong);
+
+        const tdName = document.createElement("td");
+        tdName.textContent = it.name || "-";
+
+        const tdQty = document.createElement("td");
+        const qtyBox = document.createElement("div");
+        qtyBox.className = "qty-box";
+
+        const btnMinus = document.createElement("button");
+        btnMinus.type = "button";
+        btnMinus.className = "qty-btn";
+        btnMinus.textContent = "-";
+        btnMinus.addEventListener("click", (function (i) {
+          return function () { changeQty(i, -1); };
+        })(idx));
+
+        const qtySpan = document.createElement("span");
+        qtySpan.textContent = String(it.qty);
+
+        const btnPlus = document.createElement("button");
+        btnPlus.type = "button";
+        btnPlus.className = "qty-btn";
+        btnPlus.textContent = "+";
+        btnPlus.addEventListener("click", (function (i) {
+          return function () { changeQty(i, 1); };
+        })(idx));
+
+        qtyBox.appendChild(btnMinus);
+        qtyBox.appendChild(qtySpan);
+        qtyBox.appendChild(btnPlus);
+        tdQty.appendChild(qtyBox);
+
+        const tdAct = document.createElement("td");
+        const btnDel = document.createElement("button");
+        btnDel.type = "button";
+        btnDel.className = "qty-btn";
+        btnDel.textContent = "Hapus";
+        btnDel.addEventListener("click", (function (i, qv) {
+          return function () { changeQty(i, -qv); };
+        })(idx, it.qty));
+        tdAct.appendChild(btnDel);
+
+        tr.appendChild(tdCode);
+        tr.appendChild(tdName);
+        tr.appendChild(tdQty);
+        tr.appendChild(tdAct);
+        tableBody.appendChild(tr);
+      }
     }
 
     async function startScanner() {
       if (isScanning) return;
-      if (typeof Html5Qrcode === 'undefined') {
-        statusText.textContent = 'Library scanner gagal dimuat. Cek koneksi internet lalu refresh.';
+      if (typeof Html5Qrcode === "undefined") {
+        statusText.textContent = "Library scanner gagal dimuat. Cek koneksi internet lalu refresh.";
         return;
       }
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        statusText.textContent = 'Browser ini tidak mendukung akses kamera.';
+        statusText.textContent = "Browser ini tidak mendukung akses kamera.";
         return;
       }
 
       try {
-        html5QrCode = html5QrCode || new Html5Qrcode('reader');
-        statusText.textContent = 'Meminta izin kamera...';
+        html5QrCode = html5QrCode || new Html5Qrcode("reader");
+        statusText.textContent = "Meminta izin kamera...";
         await html5QrCode.start(
-          { facingMode: 'environment' },
+          { facingMode: "environment" },
           { fps: 10, qrbox: { width: 250, height: 150 } },
-          (decodedText) => {
+          function (decodedText) {
             const now = Date.now();
             if (decodedText === lastScanCode && now - lastScanTime < 1500) return;
             lastScanCode = decodedText;
             lastScanTime = now;
-            upsertItem(decodedText, '', 1);
-            statusText.textContent = `Terbaca: ${decodedText} (+1)`;
+            upsertItem(decodedText, "", 1);
+            statusText.textContent = "Terbaca: " + decodedText + " (+1)";
           },
-          () => {}
+          function () {}
         );
         isScanning = true;
         startBtn.disabled = true;
         stopBtn.disabled = false;
-        statusText.textContent = 'Kamera aktif. Arahkan ke barcode.';
+        statusText.textContent = "Kamera aktif. Arahkan ke barcode.";
       } catch (err) {
-        statusText.textContent = `Gagal membuka kamera: ${err && err.message ? err.message : err}`;
+        statusText.textContent = "Gagal membuka kamera: " + (err && err.message ? err.message : err);
       }
     }
 
@@ -290,73 +338,79 @@
       try {
         await html5QrCode.stop();
         await html5QrCode.clear();
-      } catch {}
+      } catch (e) {}
       isScanning = false;
       startBtn.disabled = false;
       stopBtn.disabled = true;
-      statusText.textContent = 'Kamera mati. Tekan "Mulai Scan Kamera".';
+      statusText.textContent = "Kamera mati. Tekan \"Mulai Scan Kamera\".";
     }
 
-    function openManualModal(prefillCode = '') {
-      barcodeInput.value = prefillCode;
-      nameInput.value = '';
-      qtyInput.value = '1';
-      manualModal.classList.add('open');
-      manualModal.setAttribute('aria-hidden', 'false');
-      setTimeout(() => barcodeInput.focus(), 50);
+    function openManualModal() {
+      barcodeInput.value = "";
+      nameInput.value = "";
+      qtyInput.value = "1";
+      manualModal.classList.add("open");
+      manualModal.setAttribute("aria-hidden", "false");
+      setTimeout(function () { barcodeInput.focus(); }, 50);
     }
 
     function closeManualModal() {
-      manualModal.classList.remove('open');
-      manualModal.setAttribute('aria-hidden', 'true');
+      manualModal.classList.remove("open");
+      manualModal.setAttribute("aria-hidden", "true");
     }
 
     function exportCsv() {
       if (!items.length) {
-        statusText.textContent = 'Tidak ada data untuk di-export.';
+        statusText.textContent = "Tidak ada data untuk di-export.";
         return;
       }
-      const rows = [['barcode', 'nama_barang', 'qty']];
-      items.forEach((it) => rows.push([it.barcode, it.name, it.qty]));
-      const csv = rows.map((r) =>
-        r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')
-      ).join('\n');
+      const rows = [["barcode", "nama_barang", "qty"]];
+      for (let i = 0; i < items.length; i++) {
+        rows.push([items[i].barcode, items[i].name, items[i].qty]);
+      }
+      const csv = rows.map(function (r) {
+        return r.map(function (v) {
+          return '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
+        }).join(",");
+      }).join("\n");
 
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
+      const a = document.createElement("a");
       a.href = url;
-      a.download = `stock-opname-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = "stock-opname-" + new Date().toISOString().slice(0, 10) + ".csv";
       a.click();
       URL.revokeObjectURL(url);
     }
 
-    startBtn.addEventListener('click', startScanner);
-    stopBtn.addEventListener('click', stopScanner);
-    manualBtn.addEventListener('click', () => openManualModal(''));
-    cancelModalBtn.addEventListener('click', closeManualModal);
-    manualModal.addEventListener('click', (e) => {
+    startBtn.addEventListener("click", startScanner);
+    stopBtn.addEventListener("click", stopScanner);
+    manualBtn.addEventListener("click", openManualModal);
+    cancelModalBtn.addEventListener("click", closeManualModal);
+    manualModal.addEventListener("click", function (e) {
       if (e.target === manualModal) closeManualModal();
     });
 
-    manualForm.addEventListener('submit', (e) => {
+    manualForm.addEventListener("submit", function (e) {
       e.preventDefault();
-      upsertItem(barcodeInput.value, nameInput.value, qtyInput.value);
+      const code = barcodeInput.value.trim();
+      const qty = qtyInput.value;
+      upsertItem(code, nameInput.value, qty);
       closeManualModal();
-      statusText.textContent = `Tersimpan: ${barcodeInput.value.trim()} (${qtyInput.value})`;
+      statusText.textContent = "Tersimpan: " + code + " (" + qty + ")";
     });
 
-    resetBtn.addEventListener('click', () => {
+    resetBtn.addEventListener("click", function () {
       if (!items.length) return;
-      if (!confirm('Hapus semua data hasil opname?')) return;
+      if (!confirm("Hapus semua data hasil opname?")) return;
       items = [];
       saveItems();
       render();
-      statusText.textContent = 'Data opname sudah direset.';
+      statusText.textContent = "Data opname sudah direset.";
     });
 
-    exportBtn.addEventListener('click', exportCsv);
-    searchInput.addEventListener('input', render);
+    exportBtn.addEventListener("click", exportCsv);
+    searchInput.addEventListener("input", render);
 
     render();
   </script>
